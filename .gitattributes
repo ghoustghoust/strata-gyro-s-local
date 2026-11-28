@@ -1,0 +1,9 @@
+# .bat 一律按字节原样保存：这些文件是 GBK 编码 + CRLF，
+# 让 git 做换行转换会直接把它们改坏。
+*.bat -text -diff
+*.cmd -text -diff
+
+*.csv  text
+*.md   text
+*.json text
+*.py   text

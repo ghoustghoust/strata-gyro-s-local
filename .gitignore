@@ -1,0 +1,33 @@
+# 真实密钥：绝不入库
+.env
+.env.*
+!.env.example
+
+# 模型与权重
+*.gguf
+*.safetensors
+*.bin
+*.ggml
+
+# 上游引擎/发布包（体积 29 GB，不进仓库）
+Strata-0210/
+Strata-main/
+dl/
+
+# 运行产物
+logs/
+*.log
+data/expert-profile*.bin
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 工具/编辑器
+.workbuddy/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

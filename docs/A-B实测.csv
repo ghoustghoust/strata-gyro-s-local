@@ -1,0 +1,87 @@
+﻿臂,说明,专家槽位,装完剩余VRAM(MiB),解码命中率,草稿接受,稳态tok/s,对基线,有效?
+基线,原配置：auto 槽位 / spec 4 / suffix-draft 0,1008,356→0,56.3-57.1%,0 of 0,16.99,—,诚实基线（auto 这次偏小）
+C0,原参数，只把槽位钉死 960,960,405,70.4-71.7%,0 of 0,20.60,+21%,有效
+C1,C0 + spec 2 + suffix-draft 3 + lookup-max-t 12,960,354,67.8-70.1%,25-65 of 36-127,20.35,+20%,有效：草稿/查找在等槽位下是白搭
+C4,原参数 + vram-reserve 832，槽位仍 auto,576,704,55.3-60.7%,0 of 0,16.82,-1%,有效：加 reserve 反而把缓存压到 576
+C6,C1 的改法 + 槽位钉死 1152  ←  已采用,1152,267,72.5-73.9%,23-41 of 36-85,21.06,+24%,有效：可复现
+A1,C1 的改法 + 槽位 auto（这次给了 1392）,1392,0,75.2-77.8%,31-40 of 52-89,22.63,+33%,不可复现：下次 auto 可能只给 528
+A2,A1 + STRATA_EXCHANGE_ROTATE=1,528,683,52.5-56.3%,30-40 of 42-77,17.45,+3%,无效：槽位漂移到 528，混了变量
+
+结论,,,,,,,,
+1,改槽位是唯一确定有效的杠杆：+1 槽 ≈ +0.005 tok/s；960→20.6，1152→21.1，1392→22.6,,,,,,,
+2,auto 在同一台机器上给出过 1008 / 1392 / 528 三种尺寸，命中率随之在 56%~77% 间跳，A/B 必须钉死槽位,,,,,,,
+3,--spec 4 配 --suffix-draft 0 且没装草稿模型 = drafts 0 of 0，纯花钱不干活；--spec 不许低于 2（原生 IQ pack 硬性要求）,,,,,,,
+4,prompt-lookup（suffix-draft 3 / lookup-max-t 12）在等槽位下 -1%，对 agent 编辑轮的理论收益本次没测出来,,,,,,,
+5,冷 prefill 同时从 183 tok/s 涨到 311 tok/s（窗口变小，借给 prompt 的槽更多）,,,,,,,
+
+批次2（2026-11-05 18:15，同批三臂，引擎 0.1.56）,,,,,,,,
+C-v2 复跑,v2 原样；本次会话引擎自己把 pcie_frac 从 0.15 爬到 0.60→0.55,1152,267,71.4-74.3%,37-46 of 44-99,22.28,控制组,稳态两轮 22.28/22.02 ⇒ 批内噪声 1.2%
+P06,v2 + --pcie-frac 0.60 + --stats（只改这一个旋钮）,1152,267,71.8-75.3%,32-59 of 52-102,23.17,+4.0%,未确立：+2% 落在 1.2% 噪声边缘；钉死价值=消除 0.15 起始值
+P06-960,P06 + 槽位 960（文档「取安全侧」）,960,354-382,68.8-72.0%,—,21.84,-2.0%,未确立：1152 在两轮里一直高于 960，差 2~5%
+
+【噪声底】,同一配置同一会话两轮：22.28 vs 22.02 = 1.2%；跨会话同配置：21.06（17:35）vs 22.28（18:15）= +5.8%,,,,,,,
+判据,⇒ 本机分辨率 ≈ ±3%。凡小于 3% 的差异一律记「未确立」，不许写成「提升了 X%」。这就是文档 §0 铁律 5 要求而我们上一轮完全没做的那一步。,,,,,,,
+
+文档核对补充,,,,,,,,
+pcie-frac,引擎开场用「假设 36 GB/s」算成 0.15；实测 CPU 池 4.4-5.7 GB/s，收敛到 0.55-0.60（日志里 45 次）。我们此前从没设过它。,,,,,,,
+expert-cache 写死,引擎启动时自己打告警：the expert cache was set with --expert-cache (1152 slots) ... decode can be several times slower with the card this full。文档 §2.1 把它列为高危项。,,,,,,,
+--stats,45 份日志里 ple io: 行出现 0 次 —— 因为从没带 --stats。所有读表类参数（ple-row-cache 2 MiB 行 / ple-inflight）此前都是无自证字段的猜测。,,,,,,,
+ram-keep-gib,"help 原文：STRATA_RESIDENT_HEADROOM_GIB, when set, decides the headroom instead ⇒ 我们同时写了 --ram-keep-gib 3 和 env 0.5，3 是死参数。",,,,,,,
+prefill 短板,FileExpertSource: 0 of the prompt path's N lendable slots keep their experts in RAM too (the others are read from the file when lent: not enough RAM for them) ⇒ 预填阶段专家是从盘上读的，这才是 171 s 的来源。,,,,,,,
+ComfyUI,0.1.56 新增 --vram-elastic + POST /v1/vram：运行期把显存还回去再要回来，不必像 strata_guard.py 那样整机 unload + 95 s 重载。,,,,,,,
+
+"批次3 · prefill（2026-11-05 18:34-19:04）真实 290K 提示词，79,421 tok，每臂独立冷启动",,,,,,,,
+臂,配置,冷prefill,prefill 秒,长上下文解码,开关自证行,判定,,
+基线 v3,—,548.8 tok/s,144.7,20.6 tok/s,the CPU prefill share is not armed by default: only 2.8 GiB of RAM is free (needs 0.30 and 3.0 GiB left over),基准,,
+臂1,STRATA_PREFILL_CPU_SHARE=auto,509.1,156.0,16.5,"WARNING ... is set and kept, but only 2.6 GiB of RAM is free ... the share can slow prompts",负（-7.2%）但 n=1；与引擎警告一致,,
+臂2,STRATA_PIN_BY_NEED=1,554.0,143.4,20.6,pin by need: 1128 of the 24576 ranked pairs taken as GPU-resident,无差别（+0.9%）,,
+臂3,STRATA_CKPT_ASYNC=1,472.9,167.9,19.3,（没有出现任何自证行）,未确立（-13.8% 但落在抖动内，且无自证）,,
+臂4,STRATA_EXCHANGE_ROTATE=1,548.8 / 473.8（两次）,144.7 / 167.6,19.5 / 18.8,exchange rotation unavailable; retaining copy path: requires a fully mapped/pinned RAM complement,开关未装（arena 模式不支持）,,
+
+【批次3 的关键发现：prefill 抖动远大于旋钮效应】,同一臂同一配置两次 = 548.8 vs 473.8 = 15.8%；全批 143.4~167.9 s 呈双峰。⇒ prefill 的判据不能和 decode 共用 ±3%，单臂 n=1 一律不可判。,,,,,,,
+【真正的瓶颈（日志原文）】,"prefill plan: chunk 1792, ring 96 kept: file set 0.4 GiB does not fit the page cache 0.0 GiB -> about 8.4 GB read from the drive per 32768-token prompt (19 chunks)",,,,,,,
+因果链,expert-cache 只 1152 槽 ⇒ 提示路径只能读 chunk 1792（引擎自报 small expert cache）；23.7 GiB 专家被 VirtualLock ⇒ 页面缓存 0.0 GiB ⇒ 每 32K token 从盘上读 8.4 GB。,,,,,,,
+下一步假设,把 STRATA_RESIDENT_HEADROOM_GIB 从 0.5 提到 1.0（或 1.5）GiB，让 file set 0.4 GiB 进页面缓存，消掉每 chunk 的重复盘读；代价是 0.5~1 GiB 专家离开 RAM。,,,,,,,
+方法修正,prefill 类实验必须每臂跑 2 次（两次启动）取快慢两值，否则 ±8% 抖动会把结论写成反的。,,,,,,,
+
+"批次4 · headroom 假设验证（2026-11-06 10:15-10:38）真实 290K 提示词 79,421 tok，每臂两次独立冷启动",,,,,,,,
+臂,STRATA_RESIDENT_HEADROOM_GIB,专家进RAM(GiB),借用槽驻留,file set,盘读/32K tok,冷prefill tok/s,prefill 秒,解码 tok/s,命中率
+基线(批次3),0.5,23.73,852 / 926,0.4 GiB,8.4 GB,548.8 / 473.8,144.7 / 167.6,20.6 / 18.8,71-74%
+H10-r1,1.0,22.10,0 / 926,2.0 GiB,41.7 GB,451.9,175.7,19.3,67.7%
+H10-r2,1.0,22.85,0 / 926,1.3 GiB,26.4 GB,540.6,146.9,15.3,67.6%
+H15-r1,1.5,21.23,0 / 926,2.9 GiB,59.4 GB,315.4,251.8,18.0,66.2%
+H15-r2,1.5,22.48,0 / 926,1.7 GiB,34.0 GB,513.9,154.6,19.1,66.3%
+
+【判定】,假设「headroom 0.5->1.0 给页缓存腾出 0.4 GiB」被证伪，且方向相反：headroom 是直接从专家 arena 扣内存，不是给页缓存腾地方。,,,,,,,,
+硬指标 1,借用槽驻留 852/926 → 0/926：只要 headroom > 0.5 就全部归零。这不是抖动，是两个二值状态。,,,,,,,,
+硬指标 2,file set 0.4 → 1.3~2.9 GiB；盘读 8.4 → 26.4~59.4 GB/32K token（3~7 倍）。,,,,,,,,
+前提本身不成立,file tier 是 unbuffered 读（日志原文 the file tier reads unbuffered），页缓存根本不参与 ⇒ 「腾出 0.4 GiB 给页缓存」从一开始就没有落点。,,,,,,,,
+取慢值比较（纪律）,0.5 → 473.8 | 1.0 → 451.9 | 1.5 → 315.4 tok/s。headroom 越大越慢，单调成立。,,,,,,,,
+均值比较,0.5 → 511.3 | 1.0 → 496.3 | 1.5 → 414.7 tok/s。同样单调。,,,,,,,,
+
+【本次最重要的方法发现】,真正的自变量不是 headroom，是「专家实际进 RAM 的 GiB」。四个样本完美相关：,,,,,,,,
+相关性,resident 23.73 → file 0.4 → 144.7 s | 22.85 → 1.3 → 146.9 s | 22.48 → 1.7 → 154.6 s | 22.10 → 2.0 → 175.7 s | 21.23 → 2.9 → 251.8 s,,,,,,,,
+推论,prefill 秒数 ≈ resident GiB 的单调函数。以后任何 prefill 实验必须同时记录 resident GiB 与 file set GiB，否则数据无法解释（这次 H10 两轮差 19.6% 就全靠这两个数解释清了）。,,,,,,,,
+反直觉点,headroom 放大后 resident 尺寸反而**更不稳**（1.0 给 22.10/22.85；1.5 给 21.23/22.48；0.5 稳定 23.73）。因为可用内存判定本身就抖，headroom 扣得越多、剩下的相对余量越小，判定越敏感。,,,,,,,,
+
+【行动】,保持 STRATA_RESIDENT_HEADROOM_GIB=0.5，不往上调。v3 配置无需改动。,,,,,,,,
+未采纳的推论,理论缺口只有 926-852=74 个专家 ≈ 74 MB，把 headroom 压到约 0.42 也许能补上；但系统可用内存本身波动 ±0.5 GiB，这个量级会被噪声吞掉，且 32 GiB 机器上 0.5 GiB 余量已经很激进，不建议再降。,,,,,,,,
+
+批次5 · conversation cache（2026-11-06 10:40-11:43）序列 A→B→A，A/B 为两份 79K token 长前缀,,,,,,,,
+臂,参数,测试时负载,req1 A,req2 B,req3 回A,req4 B,park 结果,切换收益
+base,默认（引擎自动决定）,轻,152.3 s,147.0 s,147.3 s,—,off: not enough free RAM to park conversations,0（从未缓存）
+mf512,--conversation-cache-mib 2048 + min-free 512,轻,175.3 s,196.3 s,3.9 s,—,parked 1.65 GiB / 1551 ms,37×
+cc4096,--conversation-cache-mib 4096 + min-free 512,轻,183.5 s,182.6 s,178.6 s,177.8 s,全部 skip：park 时只剩 16 MiB / 1170 MiB,0
+cc2048abab,2048 + min-free 512,重（用户开应用，内存 96-98%）,212.1 s,660.6 s,中止,—,skip（保护生效）,未测完
+cc2048pc2,2048 + min-free 512 + --prompt-cache 2,轻,156.4 s,164.7 s,2.5 s,—,parked 1.196 GiB / 874 ms,59×
+
+【核心发现 1】,conversation cache 在我们机器上**默认完全关闭**：strata serve: conversation cache off: not enough free RAM to park conversations。历史 45 份日志里一条 park/borrow 自证行都没有，证明从来没工作过。,,,,,,,
+【核心发现 2】,"显式给 --conversation-cache-mib 就能强开（引擎原话 asks for one anyway）。强开后切回旧会话 147.3 s → 2.5 s，恢复 79,411 token 只花 1048 ms。",,,,,,,
+【核心发现 3】,budget 不是越大越好，方向是反的：4096 让启动多吃内存，park 时只剩 16 MiB → 一次都没成功。2048 才是能装下 1 份快照的最小值。,,,,,,,
+【核心发现 4】,快照大小主要由 prompt-cache 检查点决定，不是 KV。--prompt-cache 6→2 让快照 1648 MiB → 1196 MiB（-27%），首请求 175.3 → 156.4 s（回到基线水平），parking 1551 → 874 ms。,,,,,,,
+【核心发现 5】,内存 96-98% 的真实负载下，parking 被自动跳过（RAM floor 保护生效，这是对的），但 prefill 本身会因换页从 ~150 s 涨到 660 s。⇒ 这是「23.7 GiB 常驻专家 + 用户应用」撑爆 31.6 GiB 的独立问题，与 conversation cache 无关。,,,,,,,
+
+【采纳配置】,--conversation-cache-mib 2048 --conversation-cache-min-free-mib 512 --prompt-cache 2（= v4）,,,,,,,
+总账 A→B→A,base 446.6 s vs v4 323.6 s = -27.5%；来回切的次数越多优势越大（第 N 次切换省 ~145 s）。,,,,,,,
+已知代价,req2（首次 park）164.7 vs 147.0 = +12%，落在 ±8% prefill 抖动边缘；重负载下 parking 自动跳过，退化为 base 行为，不额外损失。,,,,,,,
+仍只装 1 份,2048 预算装 1196 MiB 快照后剩 852 MiB，第二份 skip（snapshot 1196 exceeds available budget）。要装 2 份需 2560+，但会挤压专家，未测。,,,,,,,
